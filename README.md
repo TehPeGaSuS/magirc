@@ -25,7 +25,7 @@ MagIRC 2 is a rewrite of the PHP 5 era MagIRC 1.x. It reads live data from Anope
 * [Composer](https://getcomposer.org)
 * A web server pointing at the `public/` directory (Apache with `mod_rewrite`, nginx, Caddy, ...)
 * Anope 2.1.16 or newer with the `httpd`, `jsonrpc` and `rpc_data` modules
-* For the activity statistics: Anope's `mysql` and `chanstats` modules and a MySQL or MariaDB server
+* For the activity statistics: the `chanstats` module and its database. Anope's needs MySQL or MariaDB; Warden's works on MySQL/MariaDB, PostgreSQL or SQLite. PHP needs the matching PDO driver (`pdo_mysql`, `pdo_pgsql` or `pdo_sqlite`).
 * For the country statistics: a MaxMind GeoLite2 database (free account)
 
 ## Installation
@@ -74,9 +74,9 @@ MagIRC looks up each user's address in a GeoLite2 Country database. Set `geoip.d
 
 ## Optional: activity statistics
 
-Anope's `chanstats` module counts messages in channels that enabled it (`/msg ChanServ SET CHANSTATS #channel ON`) for users that enabled it (`/msg NickServ SET CHANSTATS ON`). It needs MySQL or MariaDB. Point `chanstats.dsn` at that database and set `chanstats.prefix` to the same value as in Anope's `chanstats.conf`.
+The `chanstats` module counts messages in channels that enabled it (`/CS SET CHANSTATS #channel ON`) for users that enabled it (`/NS SET CHANSTATS ON`). Anope's needs MySQL or MariaDB; Warden's also works on PostgreSQL and SQLite. Point `chanstats.dsn` at that database (`mysql:`, `pgsql:` or `sqlite:`; the DSN picks the database) and set `chanstats.prefix` to the same value as in the services' `chanstats.conf`.
 
-The "today", "this week" and "this month" figures only work when the MySQL event scheduler is on (`SET GLOBAL event_scheduler = ON;` and `event_scheduler = ON` under `[mysqld]`), because Anope resets those counters with scheduled events. With the scheduler off, MagIRC shows all-time figures only and `bin/magirc check` says why.
+The "today", "this week" and "this month" figures need something to reset those counters. Warden does it itself, on every database. Anope uses MySQL scheduled events, which only run when the event scheduler is on (`SET GLOBAL event_scheduler = ON;` and `event_scheduler = ON` under `[mysqld]`). Without resets, MagIRC shows all-time figures only and `bin/magirc check` says why.
 
 ## Upgrading from MagIRC 1.x
 

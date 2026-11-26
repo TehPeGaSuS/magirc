@@ -41,7 +41,8 @@
         "phpunit/phpunit": "^11.5"
     },
     "suggest": {
-        "ext-pdo_mysql": "Required for the optional chanstats activity statistics",
+        "ext-pdo_mysql": "For chanstats activity statistics on MySQL/MariaDB",
+        "ext-pdo_pgsql": "For chanstats activity statistics on PostgreSQL (Warden)",
         "ext-pdo_sqlite": "Default backend for MagIRC's own history store",
         "ext-maxminddb": "Faster GeoIP lookups"
     },

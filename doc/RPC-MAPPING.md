@@ -70,7 +70,13 @@ users without an opted-in account were **not** counted in the channel totals
 in the test (3 users chatting, totals only reflected the 2 opted-in ones), so
 "channel activity" really means "activity of opted-in users".
 
-The daily/weekly/monthly rows are plain counters reset by three MySQL
+Warden's chanstats resets the daily/weekly/monthly rows itself (on MySQL,
+PostgreSQL and SQLite) and records the current period of each type in
+`<prefix>chanstats_resets`. When that table exists MagIRC uses all four
+periods as soon as it lists daily, weekly and monthly. The rest of this
+section is about Anope.
+
+Anope's daily/weekly/monthly rows are plain counters reset by three MySQL
 `EVENT`s (`chanstats_event_cleanup_{daily,weekly,monthly}`), which only run
 when the server's `event_scheduler` is ON. With it OFF (MySQL/MariaDB
 default) the four rows per key stay identical forever. MagIRC 2 therefore:

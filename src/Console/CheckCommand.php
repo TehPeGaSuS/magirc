@@ -12,7 +12,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Verifies the installation: configuration, Anope RPC, token rights, the
- * history store, chanstats (and its event scheduler) and GeoIP.
+ * history store, chanstats (and how its periods are reset) and GeoIP.
  */
 final class CheckCommand extends Command
 {
@@ -92,13 +92,17 @@ final class CheckCommand extends Command
             try {
                 $stats = $services->chanstats();
                 if ($stats === null || !$stats->tableExists()) {
-                    $this->fail($output, 'chanstats', sprintf('table %schanstats not found; check the prefix and that Anope\'s chanstats module is loaded', $cfg->string('chanstats.prefix')));
+                    $this->fail($output, 'chanstats', sprintf('table %schanstats not found; check the prefix and that the chanstats module is loaded', $cfg->string('chanstats.prefix')));
                 } else {
                     $status = $stats->status();
+                    $db = ['mysql' => 'MySQL/MariaDB', 'pgsql' => 'PostgreSQL', 'sqlite' => 'SQLite'][$stats->driver()];
                     if ($status['periods']) {
-                        $this->ok($output, 'chanstats', 'table found, event scheduler ON, daily/weekly/monthly periods available');
-                    } else {
+                        $by = $status['source'] === 'warden' ? 'reset by Warden' : 'event scheduler ON';
+                        $this->ok($output, 'chanstats', "$db table found, $by, daily/weekly/monthly periods available");
+                    } elseif ($status['source'] === 'anope') {
                         $this->warn($output, 'chanstats', $status['reason'] . ' Only all-time statistics will be shown. Fix: SET GLOBAL event_scheduler = ON; and event_scheduler = ON under [mysqld] in my.cnf.');
+                    } else {
+                        $this->warn($output, 'chanstats', $status['reason'] . ' Only all-time statistics will be shown.');
                     }
                 }
             } catch (\Throwable $e) {

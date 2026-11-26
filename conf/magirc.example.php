@@ -38,13 +38,17 @@ return [
     ],
 
     // ---- Channel activity statistics (optional) ---------------------------
-    // Anope's chanstats module, MySQL/MariaDB only. Leave 'dsn' empty to
+    // The chanstats module of Anope (MySQL/MariaDB) or Warden (MySQL/MariaDB,
+    // PostgreSQL or SQLite). The DSN picks the database. Leave 'dsn' empty to
     // disable the activity pages entirely.
     'chanstats' => [
-        'dsn'      => '',          // e.g. 'mysql:host=127.0.0.1;port=3306;dbname=anope;charset=utf8mb4'
+        // MySQL/MariaDB: 'mysql:host=127.0.0.1;port=3306;dbname=anope;charset=utf8mb4'
+        // PostgreSQL:    'pgsql:host=127.0.0.1;port=5432;dbname=warden'
+        // SQLite:        'sqlite:/home/warden/warden/data/warden.sqlite' (username/password unused)
+        'dsn'      => '',
         'username' => 'anope',
         'password' => '',
-        // Same value as chanstats:prefix in Anope's chanstats.conf.
+        // Same value as chanstats:prefix in the services' chanstats.conf.
         'prefix'   => 'anope_',
     ],
 

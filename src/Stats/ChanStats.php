@@ -7,24 +7,32 @@ namespace Magirc\Stats;
 use PDO;
 
 /**
- * Read-only access to Anope's chanstats table.
+ * Read-only access to the chanstats table of Anope or Warden.
+ *
+ * Anope's chanstats runs on MySQL/MariaDB and resets the daily/weekly/monthly
+ * rows with MySQL events. Warden's runs on MySQL/MariaDB, PostgreSQL or
+ * SQLite, does the resets itself and records them in <prefix>chanstats_resets.
+ * The database is chosen by the DSN (mysql:, pgsql: or sqlite:).
  *
  * Row kinds in <prefix>chanstats (see doc/RPC-MAPPING.md):
  *   chan='#x', nick=''      channel totals
  *   chan='#x', nick='Acc'   an account's activity in that channel
  *   chan='',   nick='Acc'   an account's activity across all channels
  * each repeated for type in total/monthly/weekly/daily. The three period
- * rows are only meaningful when the MySQL event scheduler runs Anope's
- * cleanup events; periods() tells which types are trustworthy.
+ * rows are only meaningful when something resets them (Anope's MySQL events
+ * or Warden itself); periods() tells which types are trustworthy.
  */
 final class ChanStats
 {
     public const TYPES = ['daily', 'weekly', 'monthly', 'total'];
 
-    private const COLUMNS = 'letters, words, line AS `lines`, actions, '
+    private const COLUMNS = 'letters, words, line AS %s, actions, '
         . 'smileys_happy, smileys_sad, smileys_other, '
         . '(smileys_happy + smileys_sad + smileys_other) AS smileys, '
         . 'kicks, kicked, modes, topics';
+
+    /** The PDO driver: mysql, pgsql or sqlite. */
+    private readonly string $driver;
 
     private const HOURS = 'time0, time1, time2, time3, time4, time5, time6, time7, time8, time9, time10, time11, '
         . 'time12, time13, time14, time15, time16, time17, time18, time19, time20, time21, time22, time23';
@@ -38,6 +46,39 @@ final class ChanStats
     ) {
         $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $this->pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+        $this->driver = (string) $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if (!in_array($this->driver, ['mysql', 'pgsql', 'sqlite'], true)) {
+            throw new \RuntimeException("Unsupported chanstats database \"{$this->driver}\"; use MySQL/MariaDB, PostgreSQL or SQLite.");
+        }
+    }
+
+    public function driver(): string
+    {
+        return $this->driver;
+    }
+
+    /** Quotes an identifier the way this database expects. */
+    private function quote(string $name): string
+    {
+        return $this->driver === 'mysql'
+            ? '`' . str_replace('`', '', $name) . '`'
+            : '"' . str_replace('"', '', $name) . '"';
+    }
+
+    private function columns(): string
+    {
+        return sprintf(self::COLUMNS, $this->quote('lines'));
+    }
+
+    private function exists(string $table): bool
+    {
+        $stmt = match ($this->driver) {
+            'mysql' => $this->pdo->prepare('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?'),
+            'pgsql' => $this->pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?'),
+            'sqlite' => $this->pdo->prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"),
+        };
+        $stmt->execute([$table]);
+        return (int) $stmt->fetchColumn() > 0;
     }
 
     public static function connect(string $dsn, ?string $username, ?string $password, string $prefix): self
@@ -47,26 +88,42 @@ final class ChanStats
 
     private function table(): string
     {
-        return '`' . str_replace('`', '', $this->prefix) . 'chanstats`';
+        return $this->quote($this->prefix . 'chanstats');
     }
 
     public function tableExists(): bool
     {
-        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?');
-        $stmt->execute([$this->prefix . 'chanstats']);
-        return (int) $stmt->fetchColumn() > 0;
+        return $this->exists($this->prefix . 'chanstats');
     }
 
     /**
-     * Scheduler and cleanup-event state, the basis for periods().
+     * Who resets the period rows, and whether that works, the basis for
+     * periods(). "source" is "warden" (Warden resets them and records it in
+     * <prefix>chanstats_resets), "anope" (MySQL events) or "none".
      *
-     * @return array{scheduler: string, events: array<string, array{status: string, last_executed: ?string}>, periods: bool, reason: string}
+     * @return array{source: string, scheduler: string, events: array<string, array{status: string, last_executed: ?string}>, periods: bool, reason: string}
      */
     public function status(): array
     {
         if ($this->status !== null) {
             return $this->status;
         }
+
+        // Warden: the resets table lists the period each type is in.
+        $resets = $this->prefix . 'chanstats_resets';
+        if ($this->exists($resets)) {
+            $types = $this->pdo->query('SELECT type FROM ' . $this->quote($resets))->fetchAll(PDO::FETCH_COLUMN);
+            $missing = array_diff(['daily', 'weekly', 'monthly'], array_map('strval', $types));
+            $reason = $missing === [] ? '' : 'Warden has not recorded a reset for ' . implode(', ', $missing) . ' yet; is its chanstats module loaded?';
+            return $this->status = ['source' => 'warden', 'scheduler' => '', 'events' => [], 'periods' => $reason === '', 'reason' => $reason];
+        }
+
+        // Anope's chanstats only runs on MySQL; elsewhere nothing resets the rows.
+        if ($this->driver !== 'mysql') {
+            return $this->status = ['source' => 'none', 'scheduler' => '', 'events' => [], 'periods' => false,
+                'reason' => "The {$resets} table is missing, so nothing resets the daily/weekly/monthly statistics."];
+        }
+
         $scheduler = (string) $this->pdo->query('SELECT @@GLOBAL.event_scheduler')->fetchColumn();
         $events = [];
         $stmt = $this->pdo->query(
@@ -95,6 +152,7 @@ final class ChanStats
         }
 
         return $this->status = [
+            'source' => 'anope',
             'scheduler' => $scheduler,
             'events' => $events,
             'periods' => $reason === '',
@@ -140,7 +198,7 @@ final class ChanStats
     public function topChannels(string $type, int $limit = 10, array $exclude = []): array
     {
         $type = $this->normalizeType($type);
-        $sql = "SELECT chan AS channel, " . self::COLUMNS . " FROM {$this->table()} "
+        $sql = "SELECT chan AS channel, " . $this->columns() . " FROM {$this->table()} "
             . "WHERE nick = '' AND chan <> '' AND type = ? AND line > 0";
         $params = [$type];
         if ($exclude !== []) {
@@ -161,7 +219,7 @@ final class ChanStats
     {
         $type = $this->normalizeType($type);
         $stmt = $this->pdo->prepare(
-            "SELECT nick AS account, " . self::COLUMNS . " FROM {$this->table()} "
+            "SELECT nick AS account, " . $this->columns() . " FROM {$this->table()} "
             . "WHERE chan = '' AND nick <> '' AND type = ? AND line > 0 ORDER BY line DESC LIMIT " . max(1, $limit)
         );
         $stmt->execute([$type]);
@@ -182,7 +240,7 @@ final class ChanStats
     {
         $type = $this->normalizeType($type);
         $stmt = $this->pdo->prepare(
-            "SELECT nick AS account, " . self::COLUMNS . " FROM {$this->table()} "
+            "SELECT nick AS account, " . $this->columns() . " FROM {$this->table()} "
             . "WHERE chan = ? AND nick <> '' AND type = ? AND line > 0 ORDER BY line DESC LIMIT " . max(1, $limit)
         );
         $stmt->execute([$channel, $type]);
@@ -203,7 +261,7 @@ final class ChanStats
     {
         $type = $this->normalizeType($type);
         $stmt = $this->pdo->prepare(
-            "SELECT chan AS channel, " . self::COLUMNS . " FROM {$this->table()} "
+            "SELECT chan AS channel, " . $this->columns() . " FROM {$this->table()} "
             . "WHERE chan <> '' AND nick = ? AND type = ? AND line > 0 ORDER BY line DESC LIMIT " . max(1, $limit)
         );
         $stmt->execute([$account, $type]);
@@ -235,14 +293,14 @@ final class ChanStats
     private function one(string $where, array $params, string $type): ?array
     {
         $type = $this->normalizeType($type);
-        $stmt = $this->pdo->prepare("SELECT " . self::COLUMNS . " FROM {$this->table()} WHERE $where AND type = ?");
+        $stmt = $this->pdo->prepare("SELECT " . $this->columns() . " FROM {$this->table()} WHERE $where AND type = ?");
         $stmt->execute([...$params, $type]);
         $row = $stmt->fetch();
         return $row ? $this->ints([$row])[0] : null;
     }
 
     /**
-     * PDO/MySQL returns numbers as strings; the templates and JSON want ints.
+     * PDO returns numbers as strings on some drivers; the templates and JSON want ints.
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
      */
