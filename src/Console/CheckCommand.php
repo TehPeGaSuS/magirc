@@ -51,29 +51,29 @@ final class CheckCommand extends Command
             $this->ok($output, 'cache', $cache);
         }
 
-        // Anope RPC
+        // Services RPC (Anope or Warden)
         if ($cfg->string('anope.token') === '') {
-            $this->warn($output, 'anope', 'no token configured; only works if the jsonrpc module has no token block');
+            $this->warn($output, 'services', 'no token configured; only works if the jsonrpc module has no token block');
         }
         try {
             $rpc = $services->rpc();
             $servers = $rpc->call('anope.listServers');
-            $this->ok($output, 'anope', sprintf('%s reachable, %d server(s) linked', $cfg->string('anope.url'), is_array($servers) ? count($servers) : 0));
+            $this->ok($output, 'services', sprintf('%s reachable, %d server(s) linked', $cfg->string('anope.url'), is_array($servers) ? count($servers) : 0));
             foreach (['anope.listUsers', 'anope.listChannels', 'anope.listServers', 'anope.user', 'anope.channel', 'anope.server'] as $method) {
                 try {
                     $rpc->call($method, $method === 'anope.user' || $method === 'anope.channel' || $method === 'anope.server' ? ['__magirc_probe__'] : []);
                 } catch (RpcException $e) {
                     if ($e->isAuthorizationError()) {
-                        $this->fail($output, 'anope', "token may not call $method; add anope.* to its methods");
+                        $this->fail($output, 'services', "token may not call $method; add anope.* (Anope) or warden.* (Warden) to its methods");
                     }
                     // "does not exist" errors for the probe argument are expected.
                 }
             }
             $snapshot = $services->network()->fetch();
             $counts = $snapshot->counts();
-            $this->ok($output, 'anope', sprintf('rpc_data works: %d users, %d channels, %d servers, %d operators visible', $counts['users'], $counts['channels'], $counts['servers'], $counts['operators']));
+            $this->ok($output, 'services', sprintf('rpc_data works: %d users, %d channels, %d servers, %d operators visible', $counts['users'], $counts['channels'], $counts['servers'], $counts['operators']));
         } catch (\Throwable $e) {
-            $this->fail($output, 'anope', $e->getMessage());
+            $this->fail($output, 'services', $e->getMessage());
         }
 
         // History store
